@@ -87,6 +87,15 @@ legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
 .pliste .einr { pointer-events: none; }
 .schwebt { position: fixed; z-index: 40; transform: translate(-50%, -50%) scale(1.25); pointer-events: none; }
 
+.ziel .einr { outline: 4px solid #ffd23c; transform: scale(1.4); }
+.foto { font-size: 14px; color: var(--leise); }
+.foto img { display: block; width: 100%; max-height: 46dvh; object-fit: contain; background: #000; border-radius: 10px; }
+.aufnahme { padding: 12px 0; border-bottom: 1px solid var(--rand); }
+.aufnahme p { margin: 8px 0 0; font-size: 14px; }
+.tier { display: grid; grid-template-columns: 1fr 84px; gap: 0 8px; margin-top: 4px; }
+.tier small { grid-column: 1 / -1; color: var(--leise); }
+.tier .unsicher { color: var(--rot); font-weight: 600; }
+
 /* Menü */
 #nav { display: flex; background: var(--flaeche); border-top: 1px solid var(--rand); padding-bottom: var(--unten); }
 #nav button { flex: 1; flex-direction: column; gap: 2px; min-height: 56px; padding: 6px 2px; border: 0; border-radius: 0; background: none; font-size: 13px; color: var(--leise); }

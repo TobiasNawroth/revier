@@ -186,6 +186,12 @@ export class GemeinsamerSpeicher {
     this.fs.deleteDoc(this.ref(s, id)).catch(f => this.beiFehler?.(f));
     return Promise.resolve();
   }
+  // Bilder liegen einzeln und werden erst beim Ansehen geladen.
+  bildSetzen(id, daten) {
+    this.fs.setDoc(this.ref('bilder', id), { von: this.auth.currentUser.uid, daten }).catch(f => this.beiFehler?.(f));
+  }
+  async bildHolen(id) { const s = await this.fs.getDoc(this.ref('bilder', id)); return s.exists() ? s.data().daten : null; }
+  bildLoeschen(id) { this.fs.deleteDoc(this.ref('bilder', id)).catch(() => {}); }
   async umbenennen(name) { await this.fs.updateDoc(this.ref(), { name }); await this.merken(this.rid, name); }
   alles() {
     return { name: this.name, ...Object.fromEntries(SAMMLUNGEN.map(s => [s, [...this.daten[s].values()]])) };

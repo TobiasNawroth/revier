@@ -1,5 +1,6 @@
 import { googleSchluessel } from './konfig.js';
 import { SYMBOLE, BEDIENUNG, svg } from './symbole.js';
+import { alsJpeg, zeitAusName, werteAus } from './kamera.js';
 import { gemeinsam, LokalerSpeicher, GemeinsamerSpeicher, lokaleDaten, neueId, SAMMLUNGEN } from './daten.js';
 
 /* ================= Helfer ================= */
@@ -50,6 +51,7 @@ async function speichere(s, x) {
 /* ================= Blatt (Formular von unten) ================= */
 const blatt = $('blatt');
 function oeffneBlatt(titel, html) {
+  delete blatt.dataset.einr;
   blatt.innerHTML = `<div class="bkopf"><h2>${esc(titel)}</h2><button type="button" class="rund" data-zu aria-label="Schließen">${svg(BEDIENUNG.zu)}</button></div><div class="binhalt">${html}</div>`;
   if (!blatt.open) blatt.showModal();
   blatt.querySelector('.binhalt').scrollTop = 0;
@@ -180,6 +182,7 @@ function zeichneKarte() {
     });
     if (ansicht.namen) m.bindTooltip(esc(e.name), { permanent: true, direction: 'bottom', offset: [0, 15], className: 'name' });
     m.addTo(schichten.einrichtungen);
+    m.getElement().dataset.einr = e.id;
   }
   for (const e of gefiltert()) {
     if (!ansicht[e.art]) continue;
@@ -484,15 +487,126 @@ function zeigeEintrag(id) {
     ${zeile('Wann', `${datumText(e.zeit)}, ${zeitText(e.zeit)} Uhr`)}${zeile('Anzahl', e.anzahl)}${zeile('Geschlecht / Alter', e.klasse)}
     ${zeile(e.art === 'strecke' ? 'Erlegt von' : 'Gesehen von', e.jaeger)}${zeile('Bei', sp.daten.einrichtungen.get(e.einrichtung)?.name)}
     ${zeile('Wie erlegt', e.erlegungsart)}${zeile('Gewicht', e.gewicht && zahl(e.gewicht, 1) + ' kg')}${zeile('Wildmarke', e.marke)}${zeile('Notiz', e.notiz)}</dl>
+    ${e.bild ? '<div class="foto">Bild wird geladen …</div>' : ''}
     <div class="reihe"><button data-a="karte">Auf der Karte</button>${route(e)}${darfAendern(e) ? '<button class="rot" data-a="weg">Löschen</button><button class="haupt" data-a="form">Ändern</button>' : ''}</div>`);
   blatt.querySelector('[data-a=karte]').onclick = () => zeigeAufKarte(e);
+  const foto = blatt.querySelector('.foto');
+  if (foto) sp.bildHolen(e.bild).catch(() => null).then(d => {
+    if (bildOk(d)) foto.innerHTML = `<img src="${d}" alt="Bild der Wildkamera">`;
+    else foto.textContent = 'Das Bild ist gerade nicht verfügbar.';
+  });
   if (!darfAendern(e)) return;
   blatt.querySelector('[data-a=form]').onclick = () => formEintrag(e);
   zweimal(blatt.querySelector('[data-a=weg]'), () => loesche('eintraege', id));
 }
 async function loesche(s, id) {
-  try { await sp.loeschen(s, id); schliesseBlatt(); melde('Gelöscht'); } catch (f) { sp.beiFehler(f); }
+  const bild = s === 'eintraege' && sp.daten.eintraege.get(id)?.bild;
+  try {
+    await sp.loeschen(s, id);
+    if (bild && !liste('eintraege').some(x => x.bild === bild && x.id !== id)) sp.bildLoeschen(bild);
+    schliesseBlatt(); melde('Gelöscht'); } catch (f) { sp.beiFehler(f); }
 }
+
+/* ================= Wildkamera-Bilder ================= */
+const kiSchluessel = () => hole('ki', '');
+async function nimmBilder(id, dateien) {
+  const e = sp.daten.einrichtungen.get(id), bilder = [...dateien].filter(d => d.type.startsWith('image/')).slice(0, 30);
+  if (!e || !darfEintragen()) return;
+  if (!bilder.length) return melde('Das war kein Bild. In WhatsApp das Bild kopieren, hier die Einrichtung antippen und Strg+V drücken.', true);
+  const arten = liste('wildarten').sort(nachName), ki = kiSchluessel(), jetzt = lokalIso(new Date());
+  const auswahl = w => option('', 'nicht eintragen', w) + arten.map(a => option(a.id, a.name, w)).join('');
+  const reihe = (t = {}) => `<div class="tier"><select data-f="wildart" aria-label="Wildart">${auswahl(t.wildart || '')}</select><input data-f="anzahl" type="number" inputmode="numeric" min="1" max="500" value="${Number(t.anzahl) || 1}" aria-label="Anzahl">
+    <input data-f="klasse" type="hidden" value="${esc(t.klasse)}">${t.klasse || t.hinweis || t.sicher === false ? `<small${t.sicher === false ? ' class="unsicher"' : ''}>${esc([t.sicher === false ? 'unsicher, bitte prüfen' : '', t.klasse, t.hinweis].filter(Boolean).join(' · '))}</small>` : ''}</div>`;
+  oeffneBlatt(`Wildkamera: ${e.name}`, `${ki ? '' : '<p>Zum automatischen Auswerten fehlt noch der Claude-Schlüssel (unter „Revier“). Bis dahin wählst du die Wildart selbst.</p>'}
+    <form>${bilder.map((b, i) => `<section class="aufnahme" data-i="${i}"><div class="foto"></div><p role="status">${ki ? 'Wird ausgewertet …' : ''}</p><div class="tiere">${ki ? '' : reihe()}</div>
+      <button type="button" class="text" data-mehr>Weitere Wildart</button><label>Datum und Uhrzeit<input type="datetime-local" data-f="zeit" required value="${zeitAusName(b.name) || jetzt}"></label></section>`).join('')}
+    <button class="haupt breit">Als Sichtung speichern</button></form>`);
+  const f = blatt.querySelector('form'), knopf = f.querySelector('button.haupt'), fotos = [];
+  f.onclick = ev => { const m = ev.target.closest('[data-mehr]'); if (m) m.previousElementSibling.insertAdjacentHTML('beforeend', reihe()); };
+  let offen = bilder.length;
+  knopf.disabled = true;
+  const eins = async i => {
+    const s = f.querySelector(`[data-i="${i}"]`), status = s.querySelector('p');
+    try {
+      fotos[i] = await alsJpeg(bilder[i], 1100, .75, 600000);
+      s.querySelector('.foto').innerHTML = `<img src="${fotos[i]}" alt="Aufnahme ${i + 1}">`;
+      if (ki) {
+        const a = await werteAus(await alsJpeg(bilder[i], 1600), arten, jetzt.slice(0, 10), ki);
+        s.querySelector('.tiere').innerHTML = a.tiere.map(reihe).join('');
+        if (a.zeit) s.querySelector('[data-f=zeit]').value = a.zeit;
+        if (a.mensch) fotos[i] = null;
+        status.textContent = [a.tiere.length ? '' : 'Kein Wild erkannt.', a.zeit ? '' : 'Keine Uhrzeit im Bild gefunden, bitte prüfen.',
+          a.mensch ? 'Mensch oder Kennzeichen erkannt: Das Bild selbst wird nicht gespeichert.' : ''].filter(Boolean).join(' ');
+      }
+    } catch (x) {
+      status.textContent = x.name === 'EncodingError' ? 'Das Bild lässt sich nicht öffnen.' : x.message;
+      if (!s.querySelector('.tier')) s.querySelector('.tiere').innerHTML = reihe();
+    }
+    if (!--offen) knopf.disabled = false;
+  };
+  let naechstes = 0;
+  const arbeiter = async () => { while (naechstes < bilder.length && f.isConnected) await eins(naechstes++); };
+  for (let n = 0; n < 3; n++) arbeiter();
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    knopf.disabled = true;
+    let n = 0;
+    for (const s of f.querySelectorAll('.aufnahme')) {
+      const tiere = [...s.querySelectorAll('.tier')].map(t => Object.fromEntries([...t.querySelectorAll('[data-f]')].map(x => [x.dataset.f, x.value]))).filter(t => t.wildart);
+      if (!tiere.length) continue;
+      const foto = gemeinsam && fotos[s.dataset.i], bild = foto ? neueId() : '';
+      if (foto) sp.bildSetzen(bild, foto);
+      for (const t of tiere) {
+        const klassen = String(sp.daten.wildarten.get(t.wildart)?.klassen || '').split(',').map(k => k.trim());
+        if (!await speichere('eintraege', {
+          id: neueId(), von: sp.ich.uid, art: 'sichtung', wildart: t.wildart, anzahl: Number(t.anzahl) || 1, klasse: klassen.includes(t.klasse) ? t.klasse : '',
+          zeit: s.querySelector('[data-f=zeit]').value, lat: e.lat, lng: e.lng, einrichtung: id, jaeger: 'Wildkamera', bild
+        })) { knopf.disabled = false; return; }
+        n++;
+      }
+    }
+    if (n) schliesseBlatt(); else knopf.disabled = false;
+    melde(n ? `${mz(n, 'Sichtung', 'Sichtungen')} bei ${e.name} gespeichert` : 'Es ist noch keine Wildart ausgewählt.', !n);
+  };
+}
+// Bilder aus WhatsApp oder dem Explorer auf eine Einrichtung ziehen
+const vonAussen = e => [...(e.dataTransfer?.types || [])].some(t => t === 'Files' || t === 'text/uri-list');
+function einrichtungBei(x, y) {
+  if (blatt.open) return blatt.dataset.einr || null;
+  let best = null, d = 45;
+  for (const m of document.querySelectorAll('#karte [data-einr]')) {
+    const r = m.getBoundingClientRect(), a = Math.hypot(r.x + r.width / 2 - x, r.y + r.height / 2 - y);
+    if (a < d) { d = a; best = m.dataset.einr; }
+  }
+  return seite === 'karte' ? best : null;
+}
+function markiere(id) {
+  document.querySelectorAll('#karte .ziel').forEach(m => { if (m.dataset.einr !== id) m.classList.remove('ziel'); });
+  if (id) document.querySelector(`#karte [data-einr="${CSS.escape(id)}"]`)?.classList.add('ziel');
+}
+addEventListener('dragover', e => {
+  if (!vonAussen(e)) return;
+  e.preventDefault();
+  const id = tor.hidden && darfEintragen() ? einrichtungBei(e.clientX, e.clientY) : null;
+  e.dataTransfer.dropEffect = id ? 'copy' : 'none';
+  markiere(id);
+});
+addEventListener('dragleave', e => { if (!e.relatedTarget) markiere(null); });
+addEventListener('drop', e => {
+  if (!vonAussen(e)) return;
+  e.preventDefault();
+  markiere(null);
+  const id = tor.hidden ? einrichtungBei(e.clientX, e.clientY) : null;
+  if (id) nimmBilder(id, e.dataTransfer.files);
+});
+addEventListener('paste', e => {
+  const bilder = [...(e.clipboardData?.files || [])].filter(d => d.type.startsWith('image/'));
+  if (!bilder.length || !tor.hidden) return;
+  e.preventDefault();
+  if (blatt.open && blatt.dataset.einr) nimmBilder(blatt.dataset.einr, bilder);
+  else melde('Klick zuerst die Einrichtung an, dann noch einmal Strg+V.', true);
+});
+
 function zeigeAufKarte(o) { schliesseBlatt(); zeigeSeite('karte'); karte.setView(o, Math.max(karte.getZoom(), 17)); }
 
 const ZUSTAND = { gut: 'in Ordnung', mangel: 'Mangel', gesperrt: 'gesperrt' };
@@ -504,7 +618,7 @@ function zeigeEinrichtung(id) {
   oeffneBlatt(e.name, `<dl>${zeile('Art', t?.name)}${zeile('Zustand', ZUSTAND[e.zustand] || ZUSTAND.gut)}${zeile('Zuletzt geprüft', datumText(e.geprueft))}
     ${zeile('Gesehen', st('sichtung') + ' Stück')}${zeile('Strecke', st('strecke') + ' Stück')}${zeile('Notiz', e.notiz)}</dl>
     ${hier.length ? `<button class="breit" data-a="liste">Alle ${hier.length} Einträge von hier</button>` : ''}
-    ${darfEintragen() ? `<div class="reihe"><button class="haupt" data-a="sichtung">Sichtung hier</button><button class="haupt" data-a="strecke">Strecke hier</button></div>` : ''}
+    ${darfEintragen() ? `<div class="reihe"><button class="haupt" data-a="sichtung">Sichtung hier</button><button class="haupt" data-a="strecke">Strecke hier</button></div><label class="knopf breit">Wildkamera-Bilder auswerten<input type="file" accept="image/*" multiple hidden></label>` : ''}
     <div class="reihe"><button data-a="karte">Auf der Karte</button>${route(e)}${darfAendern(e) ? '<button class="rot" data-a="weg">Löschen</button>' : ''}${darfEintragen() ? '<button data-a="form">Ändern</button>' : ''}</div>`);
   blatt.querySelector('.binhalt').onclick = ev => {
     const a = ev.target.closest('[data-a]')?.dataset.a;
@@ -518,6 +632,9 @@ function zeigeEinrichtung(id) {
     if (a === 'karte') zeigeAufKarte(e);
     if (a === 'form') formEinrichtung(e);
   };
+  blatt.dataset.einr = id;
+  const wahl = blatt.querySelector('input[type=file]');
+  if (wahl) wahl.onchange = () => nimmBilder(id, wahl.files);
   zweimal(blatt.querySelector('[data-a=weg]'), () => loesche('einrichtungen', id));
 }
 const freierName = (typ, id) => `${sp.daten.typen.get(typ).name} ${liste('einrichtungen').filter(y => y.typ === typ && y.id !== id).length + 1}`;
@@ -751,6 +868,10 @@ function baueRevier() {
     ${l ? '<button class="haupt breit" data-r="typ">Neues Symbol</button>' : ''}</section>
   <section class="kasten"><h3>Wildarten</h3><ul class="punkte zweispaltig">${liste('wildarten').sort(nachName).map(w => punkt('wildarten', w.id, wildMarke(w), w.name, mz(n('eintraege', 'wildart', w.id), 'Eintrag', 'Einträge'))).join('')}</ul>
     ${l ? '<button class="haupt breit" data-r="wildart">Neue Wildart</button>' : ''}</section>
+  ${darfEintragen() ? `<section class="kasten"><h3>Wildkamera-Bilder</h3><p>Bilder aus WhatsApp am PC auf eine Einrichtung ziehen. Am Handy die Einrichtung antippen und „Wildkamera-Bilder auswerten“ wählen.</p>
+    ${kiSchluessel() ? '<p>Automatische Auswertung ist an.</p><button class="breit" data-r="kiweg">Schlüssel von diesem Gerät entfernen</button>'
+    : '<form id="r-ki"><label>Claude-Schlüssel<input type="password" name="ki" required autocomplete="off" pattern="\\s*sk-ant-.+" title="Der Schlüssel beginnt mit sk-ant-"></label><button class="breit">Auswertung einschalten</button></form>'}
+    <p class="klein">Der Schlüssel bleibt nur auf diesem Gerät. Zum Auswerten gehen die Bilder an Anthropic, den Anbieter von Claude.</p></section>` : ''}
   <section class="kasten"><h3>Ohne Empfang</h3><p>Karten, die du einmal angesehen hast, bleiben auf dem Gerät. Du kannst das ganze Revier auch auf einmal laden, am besten im WLAN.</p><button class="breit" data-r="offline">Karte vom Revier laden</button></section>
   <section class="kasten"><h3>Revier und Daten</h3>${l ? `<form id="r-name"><label>Name des Reviers<input name="name" maxlength="60" required value="${esc(sp.name)}"></label><button class="breit">Namen speichern</button></form>` : ''}
     <button class="breit" data-r="sichern">Sicherung herunterladen</button>
@@ -759,6 +880,12 @@ function baueRevier() {
   if ($('r-name')) $('r-name').onsubmit = e => {
     e.preventDefault();
     sp.umbenennen(e.target.elements.name.value.trim()).then(() => melde('Name gespeichert'), sp.beiFehler);
+  };
+  if ($('r-ki')) $('r-ki').onsubmit = e => {
+    e.preventDefault();
+    merke('ki', e.target.elements.ki.value.trim());
+    baueRevier();
+    melde('Automatische Auswertung ist an');
   };
   if ($('r-meinname')) $('r-meinname').onchange = e => sp.meinName(e.target.value.trim());
   if ($('r-datei')) $('r-datei').onchange = e => liesGrenze(e.target.files[0]);
@@ -779,6 +906,7 @@ $('s-revier').addEventListener('click', async e => {
     case 'einladen': return formEinladung();
     case 'offline': return ladeKarten();
     case 'sichern': return lade(`revier-sicherung-${lokalIso(new Date()).slice(0, 10)}.json`, JSON.stringify(sp.alles()), 'application/json');
+    case 'kiweg': merke('ki', ''); return baueRevier();
     case 'wechsel': merke('aktiv', null); sp.schliessen(); return zeigeRevierwahl();
     case 'ab': merke('aktiv', null); return sp.abmelden();
   }

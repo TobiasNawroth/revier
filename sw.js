@@ -1,6 +1,6 @@
 // Hält App und angesehene Kartenausschnitte für das Revier ohne Empfang bereit.
-const APP = 'app-v2', KARTEN = 'karten-v1', MAX_KACHELN = 4000;
-const DATEIEN = ['./', 'index.html', 'stil.css', 'app.js', 'daten.js', 'symbole.js', 'konfig.js', 'manifest.webmanifest', 'icon-192.png'];
+const APP = 'app-v3', KARTEN = 'karten-v1', MAX_KACHELN = 4000;
+const DATEIEN = ['./', 'index.html', 'stil.css', 'app.js', 'daten.js', 'kamera.js', 'symbole.js', 'konfig.js', 'manifest.webmanifest', 'icon-192.png'];
 const LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min';
 const FIREBASE = ['app', 'auth', 'firestore'].map(m => `https://www.gstatic.com/firebasejs/11.10.0/firebase-${m}.js`);
 const BIBLIOTHEKEN = ['cdnjs.cloudflare.com', 'www.gstatic.com'];
